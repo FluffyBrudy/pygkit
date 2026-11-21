@@ -2,6 +2,30 @@
 
 All notable changes to pygkit are documented here.
 
+## Unreleased
+
+### Features
+
+- Added lazily loaded `pygkit.debug`: a `Debug` session with coalesced
+  logfmt (`.log`) or JSONL logs, optional repeat summaries, lazy
+  `watch()` providers, exception catching/excepthooks, and a deferred
+  draw queue. Visual debug primitives can be queued anywhere in the
+  frame and are flushed once by `debug.render(surface)` immediately
+  before `pygame.display.flip()`, so later debug calls stack in call
+  order and the HUD is never overwritten by game rendering. Includes
+  world-space transforms via `set_camera()`/`set_world_transform()`,
+  a toggleable HUD/log panel, and F3/F4/F5 hotkeys.
+- Added core diagnostics helpers: `Lazy`, `lazy`, `resolve`,
+  `safe_repr`, and `safe_str` (exported from `pygkit.utils` and
+  `pygkit`), available to any subsystem that needs deferred or
+  exception-safe values.
+
+### Tests
+
+- Added debug coverage for stacked draw ordering and queue clearing,
+  lazy watches, coalescing/summaries, logfmt/JSONL output, level
+  filtering, file failures, logging capture, and exception hooks.
+
 ## 2.2.0 (2026-11-12)
 
 ### Breaking changes

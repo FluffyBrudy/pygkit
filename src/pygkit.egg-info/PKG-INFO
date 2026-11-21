@@ -702,8 +702,9 @@ Provides-Extra: lighting
 Provides-Extra: transitions
 Provides-Extra: inventory
 Provides-Extra: parallax
+Provides-Extra: debug
 Provides-Extra: all
-Requires-Dist: pygkit[animation,audio,inventory,lighting,parallax,transitions,ui]; extra == "all"
+Requires-Dist: pygkit[animation,audio,debug,inventory,lighting,parallax,transitions,ui]; extra == "all"
 Dynamic: license-file
 
 # pygkit
@@ -728,7 +729,37 @@ import pygkit
   with flicker, wind-reactive `DynamicLight` flames, and cone `Spotlight` —
   full RGB/RGBA blend modes, allocation-free per frame
 - **Transitions**: Screen transitions with fade, wipe, and custom effects
-- **Utils**: Timer, interpolation/easing functions
+- **Debug**: lazily loaded `Debug` session with coalesced logfmt/JSONL
+  logs, lazy HUD watches, and an immediate-mode overlay whose draw calls
+  are queued and flushed by one `debug.render(screen)` call before
+  `display.flip()`
+- **Utils**: Timer, interpolation/easing functions, lazy debug values
+
+## Debug overlay
+
+```python
+from pygkit import Debug
+
+debug = Debug(file="debug.log", coalesce="session")
+debug.set_camera(camera)          # enables space="world"
+debug.watch("player/pos", lambda: (hero.x, hero.y))
+
+while running:
+    ...
+    debug.rect(hero.hitbox, color="red", space="world")
+    debug.render(screen)          # last call before display.flip()
+    pygame.display.flip()
+```
+
+Call `render` on the final presentation surface (after any scaling or
+letterboxing), so the overlay is not scaled with the scene and stays on top.
+`debug.log(...)`, `debug.event(...)`, `debug.watch(...)`, and the draw
+helpers are cheap when disabled. Repeated entries are grouped with counts
+in the file and in the on-screen log panel; events group by event name and
+call site by default, and `key=` groups the same event across call sites.
+`Debug` reads lazy values only when logging is enabled (or the HUD is
+visible). Use `file_format="jsonl"` for one JSON object per line. Toggle
+HUD, log panel, and shapes with F3/F4/F5.
 
 ## Installation
 
@@ -739,7 +770,7 @@ pip install "pygkit[all]"     # everything
 ```
 
 Available extras: `ui`, `audio`, `animation`, `lighting`,
-`transitions`, `inventory`, `parallax`, `all`. `import pygkit` alone loads
-core only; subsystems load lazily on first use.
+`transitions`, `inventory`, `parallax`, `debug`, `all`. `import pygkit`
+alone loads core only; subsystems load lazily on first use.
 
 > Extra: lightning idea was extended version of [https://www.youtube.com/watch?v=LN7u20H7zK4](https://www.youtube.com/watch?v=LN7u20H7zK4) which was my first attempt of making lightning after learning blend modes.

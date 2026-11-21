@@ -4,11 +4,13 @@ pygame-ce>=2.5
 typing_extensions>=4.6
 
 [all]
-pygkit[animation,audio,inventory,lighting,parallax,transitions,ui]
+pygkit[animation,audio,debug,inventory,lighting,parallax,transitions,ui]
 
 [animation]
 
 [audio]
+
+[debug]
 
 [inventory]
 

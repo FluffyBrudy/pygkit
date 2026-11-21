@@ -9,7 +9,16 @@ import pytest
 import pygkit
 from pygkit import _LAZY_ATTRS
 
-SUBSYSTEMS = ("audio", "animation", "lighting", "transitions", "ui", "inventory", "parallax")
+SUBSYSTEMS = (
+    "audio",
+    "animation",
+    "lighting",
+    "transitions",
+    "ui",
+    "inventory",
+    "parallax",
+    "debug",
+)
 
 CORE_NAMES = (
     "Drawable",
@@ -22,6 +31,11 @@ CORE_NAMES = (
     "Signal",
     "SignalBus",
     "signal",
+    "Lazy",
+    "lazy",
+    "resolve",
+    "safe_repr",
+    "safe_str",
     "SimpleInterpolation",
     "Timer",
     "lerp",

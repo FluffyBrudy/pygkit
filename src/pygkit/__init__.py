@@ -16,16 +16,21 @@ from typing import Any
 from .protocols import Clickable, Drawable, Renderable, UIElement, Updateable, Widget
 from .signals import Signal, SignalBus, signal
 from .utils import (
+    Lazy,
     SimpleInterpolation,
     Timer,
     ease_in,
     ease_in_out,
     ease_out,
     fit,
+    lazy,
     lerp,
     load_font,
     outline,
     render_multiline,
+    resolve,
+    safe_repr,
+    safe_str,
     shadow,
     smoothstep,
     wrap,
@@ -120,6 +125,9 @@ _LAZY_ATTRS: dict[str, str] = {
     "DragDropState": "inventory",
     "InventoryWidget": "inventory",
     "InventoryManager": "inventory",
+    "Debug": "debug",
+    "DebugConfig": "debug",
+    "DebugEntry": "debug",
 }
 
 __all__ = [
@@ -211,6 +219,14 @@ __all__ = [
     "DragDropState",
     "InventoryWidget",
     "InventoryManager",
+    "Debug",
+    "DebugConfig",
+    "DebugEntry",
+    "Lazy",
+    "lazy",
+    "resolve",
+    "safe_repr",
+    "safe_str",
     "SimpleInterpolation",
     "Timer",
     "lerp",
