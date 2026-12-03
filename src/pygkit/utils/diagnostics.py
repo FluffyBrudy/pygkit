@@ -42,11 +42,21 @@ def _truncate(text: str, max_len: int) -> str:
     return text[: max_len - 3] + "..."
 
 
+def _error_text(label: str, exc: BaseException) -> str:
+    try:
+        detail = str(exc)
+    except Exception:
+        detail = ""
+    if detail:
+        return f"<{label} error: {type(exc).__name__}: {detail}>"
+    return f"<{label} error: {type(exc).__name__}>"
+
+
 def safe_str(value: Any, max_len: int = 240) -> str:
     try:
         text = str(resolve(value))
     except Exception as exc:
-        text = f"<str error: {type(exc).__name__}: {exc}>"
+        text = _error_text("str", exc)
     return _truncate(text, max_len)
 
 
@@ -54,7 +64,7 @@ def safe_repr(value: Any, max_len: int = 240) -> str:
     try:
         text = repr(resolve(value))
     except Exception as exc:
-        text = f"<repr error: {type(exc).__name__}: {exc}>"
+        text = _error_text("repr", exc)
     return _truncate(text, max_len)
 
 

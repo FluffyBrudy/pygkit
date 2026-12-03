@@ -12,6 +12,12 @@ Semantics for a scene-surface with a lightmap overlay (values 0..255):
 - SUB:  ``dst - src`` - darkens, useful for shadows and negative lights
 - MIN:  ``min(dst, src)`` - keep only the darker of the two
 - MAX:  ``max(dst, src)`` - keep only the brighter of the two
+
+Named aliases for the lighting pipeline:
+- LIGHT_ADD: brighten the current light layer
+- LIGHT_REMEMBER: merge current light into explored fog memory
+- FOG_DIM: dim explored fog memory before combining
+- SCENE_MULT: multiply the final light map onto the scene
 """
 
 import pygame
@@ -29,6 +35,8 @@ RGBA_MIN = pygame.BLEND_RGBA_MIN
 RGBA_MAX = pygame.BLEND_RGBA_MAX
 
 LIGHT_ADD = RGB_ADD
+LIGHT_REMEMBER = RGB_MAX
+FOG_DIM = RGB_MULT
 SCENE_MULT = RGB_MULT
 
 __all__ = [
@@ -43,5 +51,7 @@ __all__ = [
     "RGBA_MIN",
     "RGBA_MAX",
     "LIGHT_ADD",
+    "LIGHT_REMEMBER",
+    "FOG_DIM",
     "SCENE_MULT",
 ]

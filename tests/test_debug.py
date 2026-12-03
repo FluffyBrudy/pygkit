@@ -7,6 +7,7 @@ import pygame
 import pytest
 
 from pygkit import Debug, Lazy
+from pygkit.utils.diagnostics import safe_repr, safe_str
 
 _LOGFMT_FIELD = re.compile(r'([A-Za-z0-9_]+)=("(?:[^"\\]|\\.)*"|\S+)')
 
@@ -147,6 +148,49 @@ def test_jsonl_output_is_native(tmp_path):
     assert summary["data"]["payload"]["hp"] == 2
 
 
+class _BrokenStrValue:
+    def __str__(self):
+        raise RuntimeError("no string form")
+
+
+@pytest.mark.parametrize("file_format", ["jsonl", "logfmt"])
+def test_unserializable_payload_does_not_close_sink(tmp_path, file_format):
+    debug = _debug(tmp_path, file_format=file_format)
+    debug.event("bad", level="info", payload={("a", "b"): 1, "ok": 2})
+    assert debug.sink_error is None
+    debug.event("broken", level="info", payload=_BrokenStrValue())
+    assert debug.sink_error is None
+    debug.event("after", level="info", ok=True)
+    debug.close()
+
+    assert debug.sink_error is None
+    text = (tmp_path / "debug.log").read_text(encoding="utf-8")
+    assert "after" in text
+    if file_format == "jsonl":
+        records = _json_records(tmp_path / "debug.log")
+        bad = next(record for record in records if record["event"] == "bad")
+        assert bad["data"]["payload"]["('a', 'b')"] == 1
+        assert bad["data"]["payload"]["ok"] == 2
+
+
+def test_long_payload_keys_remain_distinct(tmp_path):
+    debug = _debug(tmp_path, file_format="jsonl")
+    first = ("x" * 300 + "a",)
+    second = ("x" * 300 + "b",)
+    debug.event("long", level="info", payload={first: 1, second: 2})
+    debug.close()
+
+    record = next(
+        item
+        for item in _json_records(tmp_path / "debug.log")
+        if item["event"] == "long"
+    )
+    payload = record["data"]["payload"]
+    assert len(payload) == 2
+    assert payload[str(first)] == 1
+    assert payload[str(second)] == 2
+
+
 def test_lazy_values_are_only_evaluated_when_logging(tmp_path):
     calls = []
 
@@ -163,6 +207,37 @@ def test_lazy_values_are_only_evaluated_when_logging(tmp_path):
     records = _json_records(tmp_path / "debug.log")
     assert records[0]["msg"] == "value=42"
     assert records[1]["data"]["payload"] == {"hp": 7}
+
+
+class _BrokenMessageError(Exception):
+    def __str__(self):
+        raise RuntimeError("message conversion failed")
+
+
+class _BrokenValue:
+    def __str__(self):
+        raise _BrokenMessageError()
+
+
+class _BrokenRepr:
+    def __repr__(self):
+        raise _BrokenMessageError()
+
+
+def test_safe_str_and_repr_survive_broken_exception_messages():
+    assert safe_str(_BrokenValue()) == "<str error: _BrokenMessageError>"
+    assert safe_repr(_BrokenRepr()) == "<repr error: _BrokenMessageError>"
+
+
+def test_log_template_conversion_error_is_contained(tmp_path):
+    debug = _debug(tmp_path)
+    debug.info(_BrokenValue())
+    debug.close()
+
+    assert any(
+        "<str error: _BrokenMessageError>" in entry.message
+        for entry in debug.entries
+    )
 
 
 def test_level_filter_applies_to_file_and_console(tmp_path):
@@ -289,6 +364,45 @@ def test_world_space_uses_camera_at_flush_time(tmp_path):
 
     assert surface.get_at((15, 15))[:3] == (255, 0, 0)
     assert surface.get_at((5, 5))[:3] == (0, 0, 0)
+    debug.close()
+
+
+def test_world_space_circle_scales_with_transform(tmp_path):
+    debug = _debug(tmp_path)
+    debug.set_world_transform(lambda x, y: (x * 2, y * 2))
+    surface = pygame.Surface((100, 100))
+    surface.fill((0, 0, 0))
+
+    debug.circle((10, 10), 5, (255, 0, 0), width=0, space="world")
+    debug.render(surface)
+
+    assert surface.get_at((27, 20))[:3] == (255, 0, 0)
+    debug.close()
+
+
+def test_rotated_world_rect_draws_as_polygon(tmp_path):
+    debug = _debug(tmp_path)
+    debug.set_world_transform(lambda x, y: (x - y, x + y))
+    surface = pygame.Surface((64, 64))
+    surface.fill((0, 0, 0))
+
+    debug.rect((10, 0, 10, 10), (255, 0, 0), width=0, space="world")
+    debug.render(surface)
+
+    assert surface.get_at((15, 20))[:3] == (255, 0, 0)
+    debug.close()
+
+
+def test_null_characters_do_not_break_panel_text(tmp_path):
+    debug = _debug(tmp_path, hud_visible=True, log_visible=True, log_tail=2)
+    debug.info("bad\x00text")
+    surface = pygame.Surface((320, 200))
+    surface.fill((0, 0, 0))
+
+    debug.render(surface)
+
+    assert debug.internal_errors == 0
+    assert _has_ink(surface)
     debug.close()
 
 

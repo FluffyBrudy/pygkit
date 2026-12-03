@@ -688,7 +688,10 @@ class Debug:
             template_value = resolve(message)
         except Exception as exc:
             template_value = f"<lazy error: {type(exc).__name__}: {exc}>"
-        template = str(template_value)
+        try:
+            template = str(template_value)
+        except Exception as exc:
+            template = f"<str error: {type(exc).__name__}>"
         resolved_args = []
         for arg in args:
             try:

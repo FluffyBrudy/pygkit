@@ -4,8 +4,9 @@ pygkit lighting demo - night scene with torch, campfire, spotlight.
 Needs: pygkit[lighting]
 
 Scene: a moonlit night, a flickering torch, a wind-reactive campfire, a
-crate casting a negative light (shadow), an auto-orbiting player light and
-a mouse-following spotlight.
+crate and walls that block light, an auto-orbiting player light, a
+mouse-following spotlight, persistent fog-of-war memory, and a
+wall-aware clearance radius around the player.
 
 Controls:
   B      cycle apply blend: MULT -> MAX -> ADD -> SUB
@@ -14,6 +15,10 @@ Controls:
   L      toggle spotlight
   T      toggle torch
   C      toggle campfire
+  O      toggle rect occlusion
+  F      toggle fog-of-war memory
+  G      toggle player clearance reveal
+  X      reset explored fog
   LEFT/RIGHT  rotate wind direction
   UP/DOWN     wind strength
   R      toggle dynamic regen (dancing flame wobble)
@@ -30,14 +35,29 @@ import random
 
 import pygame
 from pygame import Surface
-
-from pygkit.lighting import DynamicLight, LightMap, PointLight, Spotlight
+from pygkit.lighting import (
+    DynamicLight,
+    LightMap,
+    PointLight,
+    Spotlight,
+    tile_rects,
+)
 from pygkit.lighting.blend import RGB_ADD, RGB_MAX, RGB_MULT, RGB_SUB
-from pygkit.lighting.sprites import glow_sprite
 
 W, H = 960, 600
 SKY_TOP = (18, 22, 48)
 SKY_BOTTOM = (4, 5, 12)
+TILE = 24
+TILE_WALL_CELLS = [
+    (12, 13),
+    (13, 13),
+    (14, 13),
+    (15, 13),
+    (12, 14),
+    (13, 14),
+    (14, 14),
+    (15, 14),
+]
 
 BLEND_MODES = [
     ("MULT", RGB_MULT),
@@ -86,12 +106,12 @@ def build_background() -> Surface:
     pygame.draw.rect(bg, (70, 64, 88), (pillar_x, 260, 60, ground_y - 260))
     pygame.draw.rect(bg, (94, 86, 112), (pillar_x, 260, 60, 14))
 
+    for cx, cy in TILE_WALL_CELLS:
+        cell = pygame.Rect(cx * TILE, cy * TILE, TILE, TILE)
+        pygame.draw.rect(bg, (86, 78, 104), cell)
+        pygame.draw.rect(bg, (100, 92, 120), cell, 1)
+
     return bg
-
-
-def make_crate_shadow_sprite() -> Surface:
-    """Soft dark blob used as a negative light (RGBA_SUB) under the crate."""
-    return glow_sprite(radius=64, color=(255, 255, 255), falloff="sharp", exponent=2.0)
 
 
 def build_scene_sprites() -> tuple[Surface, Surface]:
@@ -123,9 +143,9 @@ def build_campfire_pile() -> Surface:
 
 FLAME_W, FLAME_H = 76, 84
 FLAME_LAYERS = (
-    (17, (255, 110, 20, 120), 0.0),   # outer glow
-    (12, (255, 160, 50, 180), 0.7),   # mid flame
-    (6, (255, 235, 150, 235), 1.4),   # hot core
+    (17, (255, 110, 20, 120), 0.0),  # outer glow
+    (12, (255, 160, 50, 180), 0.7),  # mid flame
+    (6, (255, 235, 150, 235), 1.4),  # hot core
 )
 
 
@@ -140,9 +160,9 @@ def draw_flame(target: Surface, x: float, y: float, t: float, wind: tuple[float,
     """
     flame = pygame.Surface((FLAME_W, FLAME_H), pygame.SRCALPHA)
     cx = FLAME_W / 2
-    base_y = FLAME_H - 18          # base point in surface coords
+    base_y = FLAME_H - 18  # base point in surface coords
     vx, vy = wind
-    pulse = 0.85 + 0.3 * mod       # flicker shrinks the whole flame together
+    pulse = 0.85 + 0.3 * mod  # flicker shrinks the whole flame together
     sway = math.sin(t * 11) * 2.5  # bending wobble, tip-to-base
 
     # each layer's center height above the base point; the lean of every
@@ -191,22 +211,28 @@ def main() -> None:
     bg = build_background()
     torch_spr, crate_spr = build_scene_sprites()
     pile_spr = build_campfire_pile()
-    shadow_spr = make_crate_shadow_sprite()
 
     CAMP_X, CAMP_Y = 640, 458  # fire base: pile top surface
     scene = pygame.Surface((W, H))
-    lightmap = LightMap((W, H), scale=0.5)
+    lightmap = LightMap((W, H), scale=0.5, explored_dim=0.35)
     lightmap.set_ambient((24, 30, 60), 0.16)
+    occluders = [
+        pygame.Rect(0, 150, 70, 318),
+        pygame.Rect(770, 260, 60, 208),
+        pygame.Rect(352, 428, 46, 40),
+    ] + tile_rects(TILE, TILE_WALL_CELLS)
+    lightmap.set_occluders(occluders)
 
-    moon = PointLight(radius=230, color=(200, 215, 255), intensity=0.55)
-    torch = PointLight(radius=150, color=(255, 190, 120), intensity=1.1)
-    torch.set_flicker(frequency=9.0, amplitude=0.22, jitter=0.08)
-    camp = DynamicLight(radius=130, color=(255, 170, 90), intensity=1.15, seed=3)
+    moon = PointLight(radius=250, color=(200, 215, 255), intensity=0.55)
+    moon.cast_shadows = False
+    torch = PointLight(radius=180, color=(255, 190, 120), intensity=1.1)
+    torch.set_flicker(jitter=0.08)
+    torch.set_wobble(amplitude=2.5, frequency=1.1, seed=0.4)
+    camp = DynamicLight(radius=160, color=(255, 170, 90), intensity=1.15, seed=3)
     camp.set_flicker(frequency=7.0, amplitude=0.25, jitter=0.09)
-    player_light = PointLight(radius=110, color=(150, 220, 255), intensity=0.9)
-    spotlight = Spotlight(
-        radius=270, cone=0.6, softness=0.18, color=(255, 240, 200), intensity=1.0
-    )
+    camp.set_wobble(amplitude=3.0, frequency=0.9, seed=1.7)
+    player_light = PointLight(radius=140, color=(150, 220, 255), intensity=0.9)
+    spotlight = Spotlight(radius=300, cone=0.6, softness=0.18, color=(255, 240, 200), intensity=1.0)
 
     blend_idx = 0
     scale_idx = 1
@@ -217,11 +243,16 @@ def main() -> None:
     wind_angle = 270  # compass degrees: 0 right, 90 down, 270 up
     wind_strength = 0.6
     mouse_mode = False
+    occlusion = True
+    fog_enabled = True
+    clearance = True
+    clearance_radius = 170
     t = 0.0
 
     print("pygkit lighting demo")
     print("  B blend | P pixelated | S light map scale | L spot | T torch | C camp |")
-    print("  LEFT/RIGHT wind dir | UP/DOWN wind strength | R dyn regen | M mouse | Q quit")
+    print("  O occlusion | F fog | G clearance | X reset fog | R dyn regen | M mouse | Q quit")
+    print("  LEFT/RIGHT wind dir | UP/DOWN wind strength")
 
     frame = 0
     running = True
@@ -246,8 +277,23 @@ def main() -> None:
                     show_spot = not show_spot
                 elif event.key == pygame.K_t:
                     show_torch = not show_torch
+                    torch.fade_to(1.1 if show_torch else 0.0, 0.35)
                 elif event.key == pygame.K_c:
                     show_camp = not show_camp
+                    camp.fade_to(1.15 if show_camp else 0.0, 0.4)
+                elif event.key == pygame.K_o:
+                    occlusion = not occlusion
+                    if occlusion:
+                        lightmap.set_occluders(occluders)
+                    else:
+                        lightmap.clear_occluders()
+                elif event.key == pygame.K_f:
+                    fog_enabled = not fog_enabled
+                    lightmap.set_explored(0.35 if fog_enabled else None)
+                elif event.key == pygame.K_g:
+                    clearance = not clearance
+                elif event.key == pygame.K_x:
+                    lightmap.reset_explored()
                 elif event.key == pygame.K_r:
                     dyn_regen = not dyn_regen
                     camp.set_regen_interval(5 if dyn_regen else 0)
@@ -255,9 +301,7 @@ def main() -> None:
                     wind_angle += 15 if event.key == pygame.K_RIGHT else -15
                     wind_angle %= 360
                 elif event.key in (pygame.K_UP, pygame.K_DOWN):
-                    wind_strength = max(
-                        0.0, min(1.0, wind_strength + (0.1 if event.key == pygame.K_UP else -0.1))
-                    )
+                    wind_strength = max(0.0, min(1.0, wind_strength + (0.1 if event.key == pygame.K_UP else -0.1)))
                 elif event.key == pygame.K_m:
                     mouse_mode = not mouse_mode
 
@@ -269,17 +313,13 @@ def main() -> None:
         lightmap.clear()
         moon.render(lightmap, W - 120, 90)
 
-        if show_torch:
-            torch.advance(dt)
-            torch.render(lightmap, 150, 450)
-            # crate blocks the torch: a negative light (SUB) darkens the
-            # light map on the shadowed side of the crate
-            lightmap.add_sprite(shadow_spr, 415, 452, RGB_SUB)
+        torch.advance(dt)
+        torch.render(lightmap, 150, 450)
 
+        camp.set_direction(wind_angle, wind_strength)
+        camp.advance(dt)
+        camp.render(lightmap, CAMP_X, CAMP_Y)
         if show_camp:
-            camp.set_direction(wind_angle, wind_strength)
-            camp.advance(dt)
-            camp.render(lightmap, CAMP_X, CAMP_Y)
             # wind is radius-scaled (px/frame); normalize back to 0..1 for
             # the drawn flame
             wscale = max(1.0, camp.radius * 0.6)
@@ -300,6 +340,9 @@ def main() -> None:
             spotlight.set_direction(math.atan2(my - 70, mx - 60))
             spotlight.render(lightmap, 60, 70)
 
+        if clearance:
+            lightmap.reveal(px, py, clearance_radius)
+
         blend_name, blend = BLEND_MODES[blend_idx]
         lightmap.apply(scene, blend=blend)
 
@@ -312,6 +355,8 @@ def main() -> None:
             f"light map scale: {lightmap.scale:g}",
             f"pixelated: {lightmap.pixelated}",
             f"spot: {show_spot}  torch: {show_torch}  camp: {show_camp}",
+            f"occlusion: {'on' if occlusion else 'off'}  fog: {'on' if fog_enabled else 'off'}",
+            f"clearance: {'on' if clearance else 'off'}  radius: {clearance_radius}",
             f"dir: {wind_angle:5.0f} deg  str: {wind_strength:.2f}  dyn: {'on' if dyn_regen else 'off'}",
         ]
         y = 8

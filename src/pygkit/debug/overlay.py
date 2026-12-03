@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -76,19 +77,47 @@ class DebugOverlay:
             except Exception as exc:
                 session._internal_error("draw", exc)
 
+    @staticmethod
+    def _axis_aligned(points: list[tuple[float, float]]) -> bool:
+        xs = [x for x, _ in points]
+        ys = [y for _, y in points]
+        left, right = min(xs), max(xs)
+        top, bottom = min(ys), max(ys)
+        for x, y in points:
+            if not (
+                (abs(x - left) <= 0.5 or abs(x - right) <= 0.5)
+                and (abs(y - top) <= 0.5 or abs(y - bottom) <= 0.5)
+            ):
+                return False
+        return True
+
     def _draw_command(self, surface: Surface, command: Any) -> None:
         session = self.session
         color = command.color
         if command.kind == "rect":
             box = command.payload
             if command.space == "world":
-                x1, y1 = session._project(box.left, box.top, "world")
-                x2, y2 = session._project(box.right, box.bottom, "world")
+                corners = [
+                    session._project(box.left, box.top, "world"),
+                    session._project(box.right, box.top, "world"),
+                    session._project(box.right, box.bottom, "world"),
+                    session._project(box.left, box.bottom, "world"),
+                ]
+                if not self._axis_aligned(corners):
+                    pygame.draw.polygon(
+                        surface,
+                        color,
+                        [(int(round(x)), int(round(y))) for x, y in corners],
+                        command.width,
+                    )
+                    return
+                xs = [x for x, _ in corners]
+                ys = [y for _, y in corners]
                 box = pygame.Rect(
-                    int(round(min(x1, x2))),
-                    int(round(min(y1, y2))),
-                    int(round(abs(x2 - x1))),
-                    int(round(abs(y2 - y1))),
+                    int(round(min(xs))),
+                    int(round(min(ys))),
+                    int(round(max(xs) - min(xs))),
+                    int(round(max(ys) - min(ys))),
                 )
             pygame.draw.rect(
                 surface,
@@ -111,11 +140,23 @@ class DebugOverlay:
         elif command.kind == "circle":
             center, radius = command.payload
             point = session._project(center[0], center[1], command.space)
+            draw_radius = radius
+            if command.space == "world":
+                ex, ey = session._project(
+                    center[0] + radius, center[1], "world"
+                )
+                fx, fy = session._project(
+                    center[0], center[1] + radius, "world"
+                )
+                draw_radius = max(
+                    math.hypot(ex - point[0], ey - point[1]),
+                    math.hypot(fx - point[0], fy - point[1]),
+                )
             pygame.draw.circle(
                 surface,
                 color,
                 (int(round(point[0])), int(round(point[1]))),
-                int(round(radius)),
+                int(round(draw_radius)),
                 command.width,
             )
         elif command.kind == "polygon":
@@ -262,7 +303,11 @@ class DebugOverlay:
         width_limit = min(max_width, available_width)
         content_limit = max(1, width_limit - pad * 2)
         rendered = [
-            (self._ellipsize(text, font, content_limit), color) for text, color in lines
+            (
+                self._ellipsize(self._clean_text(text), font, content_limit),
+                color,
+            )
+            for text, color in lines
         ]
         content_width = max(font.size(text)[0] for text, _ in rendered)
         panel_width = min(width_limit, content_width + pad * 2)
@@ -297,12 +342,19 @@ class DebugOverlay:
         self._fonts[size] = font
         return font
 
+    @staticmethod
+    def _clean_text(text: str) -> str:
+        if "\x00" in text:
+            return text.replace("\x00", "\\x00")
+        return text
+
     def _text_surface(
         self,
         text: str,
         color: tuple[int, int, int],
         font: pygame.font.Font,
     ) -> Surface:
+        text = self._clean_text(text)
         key = (text, color, id(font))
         cached = self._text_cache.get(key)
         if cached is not None:
