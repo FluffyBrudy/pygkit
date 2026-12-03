@@ -170,6 +170,68 @@ def dynamic_glow_sprite(
     return surf
 
 
+def reveal_sprite(
+    radius: int,
+    color: tuple[int, int, int] = (255, 255, 255),
+    feather: float = 0.35,
+) -> Surface:
+    """
+    Fog-of-war reveal brush of ``2 * radius`` pixels.
+
+    The brush is solid in the middle and fades to black over the outer
+    ``feather`` fraction of the radius (``0`` = hard edge, ``1`` = fade
+    across the whole radius). It is meant to be blitted into explored fog
+    memory with ``RGB_MAX`` or into the current light layer with
+    ``LIGHT_ADD``.
+
+    The returned surface is shared between callers - do not mutate it.
+    """
+    radius = _check_radius(radius)
+    if not math.isfinite(feather):
+        raise ValueError(f"feather must be finite, got {feather!r}")
+    feather = max(0.0, min(1.0, float(feather)))
+    key = ("reveal", radius, color, round(feather, 6))
+    cached = _cache.get(key)
+    if cached is not None:
+        return cached
+
+    size = max(2, radius * 2)
+    r, g, b = color
+    if feather <= 0:
+        surf = pygame.Surface((size, size), pygame.SRCALPHA)
+        pygame.draw.circle(surf, (r, g, b, 255), (radius, radius), radius)
+        return _store(key, surf)
+
+    # Generate the radial gradient at a capped resolution, then smooth it
+    # up to the requested size. This keeps generation fast for large
+    # brushes and avoids visible banding from stacked circles.
+    grad_size = min(size, 128)
+    grad = pygame.Surface((grad_size, grad_size), pygame.SRCALPHA)
+    center = grad_size / 2.0
+    inner = 1.0 - feather
+    for y in range(grad_size):
+        dy = (y + 0.5 - center) / center
+        for x in range(grad_size):
+            dx = (x + 0.5 - center) / center
+            distance = math.hypot(dx, dy)
+            if distance >= 1.0:
+                continue
+            if distance <= inner:
+                value = 1.0
+            else:
+                value = (1.0 - distance) / feather
+            grad.set_at(
+                (x, y),
+                (int(r * value), int(g * value), int(b * value), 255),
+            )
+
+    if grad_size == size:
+        return _store(key, grad)
+    surf = pygame.Surface((size, size), pygame.SRCALPHA)
+    pygame.transform.smoothscale(grad, (size, size), surf)
+    return _store(key, surf)
+
+
 def spotlight_sprite(
     radius: int,
     color: tuple[int, int, int] = (255, 255, 255),
@@ -230,4 +292,10 @@ def spotlight_sprite(
     return _store(key, surf)
 
 
-__all__ = ["glow_sprite", "spotlight_sprite", "dynamic_glow_sprite", "clear_sprite_cache"]
+__all__ = [
+    "glow_sprite",
+    "reveal_sprite",
+    "spotlight_sprite",
+    "dynamic_glow_sprite",
+    "clear_sprite_cache",
+]

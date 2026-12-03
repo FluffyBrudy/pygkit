@@ -40,8 +40,9 @@ transitions = []
 inventory = []
 parallax = []
 debug = []
+effects = []
 all = [
-  "pygkit[ui, audio, animation, lighting, transitions, inventory, parallax, debug]",
+  "pygkit[ui, audio, animation, lighting, transitions, inventory, parallax, debug, effects]",
 ]
 
 [project.urls]

@@ -6,45 +6,243 @@ renders itself onto a LightMap in a single small blit::
 
     torch = PointLight(radius=140, color=(255, 190, 120))
     torch.set_flicker(frequency=8.0, amplitude=0.2)
+    torch.set_wobble(amplitude=2.0)
     torch.advance(dt)
     torch.render(lightmap, player.x, player.y)
+
+``advance(dt)`` also drives property tweens created with ``fade_to``,
+``radius_to``, and ``color_to``. Intensity updates every frame; radius and
+color are applied at up to 10 Hz because they rebuild the cached sprite.
 """
 
 from __future__ import annotations
 
 import math
-import random
+from collections.abc import Callable
 
 import pygame
 from pygame import Surface
 
+from ..utils.interpolation import ease_in_out
 from .blend import LIGHT_ADD
 from .lightmap import LightMap
 from .sprites import dynamic_glow_sprite, glow_sprite, spotlight_sprite
 
 __all__ = ["PointLight", "Spotlight", "DynamicLight"]
 
+_TRANSITION_HZ = 10.0
+_TRANSITION_STEP = 1.0 / _TRANSITION_HZ
+_MAX_ROTATION_BYTES = 8_000_000
 
-def _dimmed(sprite: Surface, factor: int) -> Surface:
+
+class _Tween:
+    """Interpolate a float or RGB tuple over a duration."""
+
+    __slots__ = ("start", "end", "elapsed", "duration", "easing")
+
+    def __init__(
+        self,
+        start: float | tuple[int, int, int],
+        end: float | tuple[int, int, int],
+        duration: float,
+        easing: Callable[[float], float],
+    ) -> None:
+        if not math.isfinite(duration) or duration < 0:
+            raise ValueError(f"duration must be finite and >= 0, got {duration!r}")
+        if not callable(easing):
+            raise TypeError("easing must be callable")
+        self.start = start
+        self.end = end
+        self.elapsed = 0.0
+        self.duration = float(duration)
+        self.easing = easing
+
+    @property
+    def done(self) -> bool:
+        return self.elapsed >= self.duration
+
+    def update(self, dt: float) -> None:
+        self.elapsed = min(self.duration, self.elapsed + max(0.0, dt))
+
+    def value(self) -> float | tuple[float, float, float]:
+        if self.duration <= 0:
+            return self.end
+        t = self.easing(min(1.0, self.elapsed / self.duration))
+        if isinstance(self.start, tuple):
+            return tuple(
+                a + (b - a) * t for a, b in zip(self.start, self.end)
+            )
+        return self.start + (self.end - self.start) * t
+
+
+class _AnimatedLight:
+    """Shared flicker time, property tweens, and positional wobble."""
+
+    __slots__ = (
+        "_time",
+        "_tweens",
+        "_transition_clock",
+        "_wobble_amp",
+        "_wobble_freq",
+        "_wobble_seed",
+    )
+
+    def _init_animation(self) -> None:
+        self._time = 0.0
+        self._tweens: dict[str, _Tween] = {}
+        self._transition_clock = _TRANSITION_STEP
+        self._wobble_amp = 0.0
+        self._wobble_freq = 0.0
+        self._wobble_seed = 0.0
+
+    def fade_to(
+        self,
+        intensity: float,
+        duration: float = 0.5,
+        easing: Callable[[float], float] = ease_in_out,
+    ) -> None:
+        """Tween ``intensity`` over ``duration`` seconds."""
+        self._transition_clock = _TRANSITION_STEP
+        if duration <= 0:
+            self.intensity = float(intensity)
+            self._tweens.pop("intensity", None)
+            return
+        self._tweens["intensity"] = _Tween(
+            float(self.intensity), float(intensity), duration, easing
+        )
+
+    def radius_to(
+        self,
+        radius: int,
+        duration: float = 0.5,
+        easing: Callable[[float], float] = ease_in_out,
+    ) -> None:
+        """Tween ``radius`` over ``duration`` seconds."""
+        if not isinstance(radius, int) or isinstance(radius, bool) or radius < 1:
+            raise ValueError(f"radius must be an int >= 1, got {radius!r}")
+        self._transition_clock = _TRANSITION_STEP
+        if duration <= 0:
+            self.radius = radius
+            self._tweens.pop("radius", None)
+            return
+        self._tweens["radius"] = _Tween(
+            float(self.radius), float(radius), duration, easing
+        )
+
+    def color_to(
+        self,
+        color: tuple[int, int, int],
+        duration: float = 0.5,
+        easing: Callable[[float], float] = ease_in_out,
+    ) -> None:
+        """Tween ``color`` over ``duration`` seconds."""
+        if len(color) != 3:
+            raise ValueError(f"color must have 3 channels, got {color!r}")
+        target = tuple(max(0, min(255, int(c))) for c in color)
+        self._transition_clock = _TRANSITION_STEP
+        if duration <= 0:
+            self.color = target
+            self._tweens.pop("color", None)
+            return
+        self._tweens["color"] = _Tween(
+            tuple(self.color), target, duration, easing
+        )
+
+    def set_wobble(
+        self,
+        amplitude: float = 2.0,
+        frequency: float = 1.5,
+        seed: float = 0.0,
+    ) -> None:
+        """Enable deterministic positional sway (``amplitude <= 0`` off)."""
+        self._wobble_amp = max(0.0, float(amplitude))
+        self._wobble_freq = max(0.0, float(frequency))
+        self._wobble_seed = float(seed)
+
+    def wobble_offset(self) -> tuple[float, float]:
+        """Current positional wobble offset in scene pixels."""
+        if self._wobble_amp <= 0 or self._wobble_freq <= 0:
+            return 0.0, 0.0
+        t = self._time
+        f = self._wobble_freq
+        s = self._wobble_seed
+        ox = self._wobble_amp * (
+            0.6 * math.sin(2 * math.pi * f * t + s)
+            + 0.4 * math.sin(2 * math.pi * f * 1.7 * t + 1.3 + s)
+        )
+        oy = self._wobble_amp * (
+            0.6 * math.sin(2 * math.pi * f * 0.8 * t + 2.1 + s)
+            + 0.4 * math.sin(2 * math.pi * f * 1.3 * t + 0.7 + s)
+        )
+        return ox, oy
+
+    def _advance_tweens(self, dt: float) -> None:
+        if not self._tweens:
+            return
+        self._transition_clock += dt
+        due = self._transition_clock >= _TRANSITION_STEP
+        if due:
+            self._transition_clock = 0.0
+        for name in list(self._tweens):
+            tween = self._tweens[name]
+            tween.update(dt)
+            if name == "intensity" or due or tween.done:
+                value = tween.value()
+                if name == "intensity":
+                    self.intensity = float(value)
+                elif name == "radius":
+                    self.radius = max(1, round(float(value)))
+                elif name == "color":
+                    self.color = tuple(
+                        max(0, min(255, int(channel))) for channel in value
+                    )
+            if tween.done:
+                del self._tweens[name]
+
+    def advance(self, dt: float) -> None:
+        """Advance flicker, wobble, and property tweens by ``dt`` seconds."""
+        if dt < 0 or not math.isfinite(dt):
+            return
+        self._time = (self._time + dt) % 3600.0
+        self._advance_tweens(dt)
+
+
+def _dimmed_into(
+    sprite: Surface,
+    factor: int,
+    scratch: Surface | None,
+) -> tuple[Surface, Surface | None]:
     """
-    Return a copy of ``sprite`` with every pixel's color scaled by
-    ``factor`` / 255 (``factor == 255`` returns the sprite unchanged).
+    Return ``sprite`` scaled by ``factor`` / 255 and a reusable scratch
+    surface. ``factor == 255`` returns the sprite unchanged.
 
     Special-flag blits (RGBA_ADD etc.) ignore per-surface alpha, so
     brightness/intensity has to be baked into the pixel colors instead.
     Never mutates the input - callers may pass cached/shared sprites.
     """
     if factor >= 255:
-        return sprite
-    dimmed = sprite.copy()
-    dimmed.fill((factor, factor, factor), special_flags=pygame.BLEND_RGB_MULT)
-    return dimmed
+        return sprite, scratch
+    size = sprite.get_size()
+    if scratch is None or scratch.get_size() != size:
+        scratch = pygame.Surface(size, pygame.SRCALPHA)
+    scratch.fill((0, 0, 0, 0))
+    scratch.blit(sprite, (0, 0))
+    scratch.fill((factor, factor, factor), special_flags=pygame.BLEND_RGB_MULT)
+    return scratch, scratch
 
 
-def flicker_value(frequency: float, amplitude: float, jitter: float, t: float) -> float:
+def flicker_value(
+    frequency: float,
+    amplitude: float,
+    jitter: float,
+    t: float,
+    seed: float = 0.0,
+) -> float:
     """
-    Flame-like modulation in [0, 1]: two detuned sines plus per-call
-    random jitter. ``frequency <= 0`` (or ``amplitude <= 0``) returns 1.0.
+    Flame-like modulation in [0, 1]: two detuned sines plus deterministic
+    high-frequency jitter. ``frequency <= 0`` (or ``amplitude <= 0``)
+    returns 1.0. The same inputs always produce the same value, so a
+    light's render and its visual flame stay in sync.
     """
     if frequency <= 0 or amplitude <= 0:
         return 1.0
@@ -56,11 +254,14 @@ def flicker_value(frequency: float, amplitude: float, jitter: float, t: float) -
         + amplitude * 0.4 * math.sin(2 * math.pi * f * 2.4 * t + 1.3)
     )
     if jitter > 0:
-        v += jitter * random.uniform(-1.0, 1.0)
+        v += jitter * (
+            0.6 * math.sin(2 * math.pi * f * 7.1 * t + 1.7 + seed)
+            + 0.4 * math.sin(2 * math.pi * f * 11.3 * t + 0.4 + seed * 1.7)
+        )
     return max(0.0, min(1.0, v))
 
 
-class PointLight:
+class PointLight(_AnimatedLight):
     """
     Radial light with a cached glow sprite and optional organic flicker.
 
@@ -78,8 +279,11 @@ class PointLight:
         "_freq",
         "_amp",
         "_jitter",
-        "_time",
         "_sprite",
+        "_sprite_scale",
+        "_scratch",
+        "_flicker_seed",
+        "cast_shadows",
     )
 
     def __init__(
@@ -89,6 +293,7 @@ class PointLight:
         intensity: float = 1.0,
         falloff: str = "exp",
         exponent: float = 4.0,
+        cast_shadows: bool = True,
     ) -> None:
         self.radius = radius
         self.color = color
@@ -98,8 +303,12 @@ class PointLight:
         self._freq = 0.0
         self._amp = 0.0
         self._jitter = 0.0
-        self._time = 0.0
         self._sprite: Surface | None = None
+        self._sprite_scale = 0.0
+        self._scratch: Surface | None = None
+        self._flicker_seed = 0.0
+        self._init_animation()
+        self.cast_shadows = bool(cast_shadows)
 
     @property
     def radius(self) -> int:
@@ -144,47 +353,70 @@ class PointLight:
         frequency: float = 8.0,
         amplitude: float = 0.15,
         jitter: float = 0.05,
+        seed: float = 0.0,
     ) -> None:
         """
         Enable a flame-like flicker. ``frequency <= 0`` disables it.
 
         The modulation is two detuned sine waves (irregular, organic) plus
-        a per-frame random jitter; advance time with :meth:`advance`.
+        deterministic high-frequency jitter; advance time with
+        :meth:`advance`. ``seed`` varies the jitter pattern between lights.
         """
         self._freq = frequency
         self._amp = max(0.0, min(0.9, amplitude))
         self._jitter = max(0.0, jitter)
-
-    def advance(self, dt: float) -> None:
-        """Advance flicker time by ``dt`` seconds."""
-        if dt < 0 or not math.isfinite(dt):
-            return
-        self._time = (self._time + dt) % 3600.0
+        self._flicker_seed = float(seed)
 
     def sprite(self, lightmap: LightMap | None = None) -> Surface:
-        """The light's private glow sprite (do not mutate externally)."""
-        if self._sprite is None:
+        """
+        The light's private glow sprite (do not mutate externally).
+
+        When a light map is given, the sprite is generated at light map
+        resolution so the light's radius is independent of
+        ``lightmap.scale``. Without a light map it uses full resolution.
+        """
+        scale = lightmap.scale if lightmap is not None else 1.0
+        if self._sprite is None or abs(scale - self._sprite_scale) > 1e-9:
+            radius = max(2, round(self._radius * scale))
             self._sprite = glow_sprite(
-                self._radius, self._color, self._falloff, self._exponent
+                radius, self._color, self._falloff, self._exponent
             ).copy()
+            self._sprite_scale = scale
         return self._sprite
 
     def modulation(self) -> float:
         """Current flicker multiplier in [0, 1]."""
-        return flicker_value(self._freq, self._amp, self._jitter, self._time)
+        return flicker_value(
+            self._freq, self._amp, self._jitter, self._time, self._flicker_seed
+        )
 
     def render(
         self, lightmap: LightMap, x: float, y: float, blend: int = LIGHT_ADD
     ) -> None:
         """Blit the light centered at scene coordinates ``(x, y)``."""
+        ox, oy = self.wobble_offset()
+        x += ox
+        y += oy
+        if not lightmap.visible(x, y, self._radius):
+            return
         alpha = int(255 * max(0.0, self.intensity) * self.modulation())
         if alpha <= 0:
             return
-        sprite = _dimmed(self.sprite(), alpha)
-        lightmap.add_sprite(sprite, x, y, blend)
+        sprite, self._scratch = _dimmed_into(
+            self.sprite(lightmap), alpha, self._scratch
+        )
+        scale = lightmap.scale
+        lightmap.add_sprite(
+            sprite,
+            x * scale,
+            y * scale,
+            blend,
+            lightmap_coords=True,
+            shadows=self.cast_shadows,
+        )
 
 
-class Spotlight:
+class Spotlight(_AnimatedLight):
     """
     Cone light with configurable spread and soft edge.
 
@@ -206,9 +438,13 @@ class Spotlight:
         "_freq",
         "_amp",
         "_jitter",
-        "_time",
         "_base",
+        "_base_scale",
         "_rotations",
+        "_max_rotations",
+        "_scratch",
+        "_flicker_seed",
+        "cast_shadows",
     )
 
     def __init__(
@@ -221,6 +457,8 @@ class Spotlight:
         falloff: str = "exp",
         exponent: float = 4.0,
         rotation_step: float = 4.0,
+        max_rotations: int = 12,
+        cast_shadows: bool = True,
     ) -> None:
         self.radius = radius
         self.color = color
@@ -230,16 +468,22 @@ class Spotlight:
         self.falloff = falloff
         self.exponent = exponent
         self.direction = 0.0
+        self._rotations: dict[float, Surface] = {}
         self.rotation_step = rotation_step
+        self.max_rotations = max_rotations
         self._freq = 0.0
         self._amp = 0.0
         self._jitter = 0.0
-        self._time = 0.0
         self._base: Surface | None = None
-        self._rotations: dict[float, Surface] = {}
+        self._base_scale = 0.0
+        self._scratch: Surface | None = None
+        self._flicker_seed = 0.0
+        self._init_animation()
+        self.cast_shadows = bool(cast_shadows)
 
     def _drop_cache(self) -> None:
         self._base = None
+        self._base_scale = 0.0
         self._rotations = {}
 
     @property
@@ -307,6 +551,18 @@ class Spotlight:
         self._rotation_step = float(value)
         self._rotations = {}
 
+    @property
+    def max_rotations(self) -> int:
+        return self._max_rotations
+
+    @max_rotations.setter
+    def max_rotations(self, value: int) -> None:
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            raise ValueError(f"max_rotations must be an int >= 1, got {value!r}")
+        self._max_rotations = value
+        while len(self._rotations) > value:
+            self._rotations.pop(next(iter(self._rotations)))
+
     def set_direction(self, angle: float) -> None:
         """
         Aim the cone at ``angle`` radians (pygame convention: 0 = right,
@@ -319,38 +575,41 @@ class Spotlight:
         frequency: float = 8.0,
         amplitude: float = 0.15,
         jitter: float = 0.05,
+        seed: float = 0.0,
     ) -> None:
         """Enable flame-like brightness flicker (``frequency <= 0`` off)."""
         self._freq = frequency
         self._amp = max(0.0, min(0.9, amplitude))
         self._jitter = max(0.0, jitter)
-
-    def advance(self, dt: float) -> None:
-        """Advance flicker time by ``dt`` seconds."""
-        if dt < 0 or not math.isfinite(dt):
-            return
-        self._time = (self._time + dt) % 3600.0
+        self._flicker_seed = float(seed)
 
     def modulation(self) -> float:
         """Current flicker multiplier in [0, 1]."""
-        return flicker_value(self._freq, self._amp, self._jitter, self._time)
+        return flicker_value(
+            self._freq, self._amp, self._jitter, self._time, self._flicker_seed
+        )
 
-    def _base_sprite(self) -> Surface:
-        if self._base is None:
+    def _base_sprite(self, lightmap: LightMap | None = None) -> Surface:
+        scale = lightmap.scale if lightmap is not None else 1.0
+        if self._base is None or abs(scale - self._base_scale) > 1e-9:
+            radius = max(2, round(self._radius * scale))
             self._base = spotlight_sprite(
-                self._radius,
+                radius,
                 self._color,
                 self._cone,
                 self._softness,
                 self._falloff,
                 self._exponent,
             ).copy()
+            self._base_scale = scale
+            self._rotations = {}
         return self._base
 
     def sprite(self, lightmap: LightMap | None = None) -> Surface:
         """Rotated sprite for the current direction (cached by angle bucket)."""
+        base = self._base_sprite(lightmap)
         if self._rotation_step <= 0:
-            return self._base_sprite()
+            return pygame.transform.rotate(base, -math.degrees(self.direction))
 
         step = math.radians(self._rotation_step)
         key = round((self.direction % (2 * math.pi)) / step) * step
@@ -360,22 +619,44 @@ class Spotlight:
         if cached is not None:
             return cached
 
-        rotated = pygame.transform.rotate(self._base_sprite(), -math.degrees(key))
-        self._rotations[key] = rotated
-        capacity = math.ceil(360.0 / max(self._rotation_step, 1e-3))
-        if len(self._rotations) > capacity:
+        rotated = pygame.transform.rotate(base, -math.degrees(key))
+        bytes_per_sprite = max(1, base.get_width() * base.get_height() * 4)
+        limit = max(
+            1,
+            min(
+                self._max_rotations,
+                _MAX_ROTATION_BYTES // bytes_per_sprite,
+            ),
+        )
+        if len(self._rotations) >= limit:
             self._rotations.pop(next(iter(self._rotations)))
+        self._rotations[key] = rotated
         return rotated
 
     def render(
         self, lightmap: LightMap, x: float, y: float, blend: int = LIGHT_ADD
     ) -> None:
         """Blit the cone centered at scene coordinates ``(x, y)``."""
+        ox, oy = self.wobble_offset()
+        x += ox
+        y += oy
+        if not lightmap.visible(x, y, self._radius * 1.5):
+            return
         alpha = int(255 * max(0.0, self.intensity) * self.modulation())
         if alpha <= 0:
             return
-        sprite = _dimmed(self.sprite(), alpha)
-        lightmap.add_sprite(sprite, x, y, blend)
+        sprite, self._scratch = _dimmed_into(
+            self.sprite(lightmap), alpha, self._scratch
+        )
+        scale = lightmap.scale
+        lightmap.add_sprite(
+            sprite,
+            x * scale,
+            y * scale,
+            blend,
+            lightmap_coords=True,
+            shadows=self.cast_shadows,
+        )
 
 
 _WIND_DIRS = 16
@@ -403,7 +684,7 @@ def _wind_bucket(vx: float, vy: float, radius: int) -> int:
     return (level - 1) * _WIND_DIRS + direction + 1
 
 
-class DynamicLight:
+class DynamicLight(_AnimatedLight):
     """
     Direction-reactive light for flames and other flowing glows.
 
@@ -436,7 +717,6 @@ class DynamicLight:
         "_freq",
         "_amp",
         "_jitter",
-        "_time",
         "_sprite",
         "_bucket",
         "_bake_scale",
@@ -444,6 +724,9 @@ class DynamicLight:
         "_regen_counter",
         "_last_baked_frame",
         "_frames",
+        "_scratch",
+        "_flicker_seed",
+        "cast_shadows",
     )
 
     def __init__(
@@ -456,6 +739,7 @@ class DynamicLight:
         core_shift: float = 0.35,
         seed: int = 0,
         direction: tuple[float, float] = (0.0, 0.0),
+        cast_shadows: bool = True,
     ) -> None:
         self.radius = radius
         self.color = color
@@ -468,7 +752,6 @@ class DynamicLight:
         self._freq = 0.0
         self._amp = 0.0
         self._jitter = 0.0
-        self._time = 0.0
         self._sprite: Surface | None = None
         self._bucket: int | None = None
         self._bake_scale = 0.0
@@ -476,6 +759,10 @@ class DynamicLight:
         self._regen_counter = 0
         self._last_baked_frame: int | None = None
         self._frames = 0
+        self._scratch: Surface | None = None
+        self._flicker_seed = 0.0
+        self._init_animation()
+        self.cast_shadows = bool(cast_shadows)
 
     def _drop_cache(self) -> None:
         self._sprite = None
@@ -559,11 +846,13 @@ class DynamicLight:
         frequency: float = 8.0,
         amplitude: float = 0.2,
         jitter: float = 0.06,
+        seed: float = 0.0,
     ) -> None:
         """Enable flame-like brightness flicker (``frequency <= 0`` off)."""
         self._freq = frequency
         self._amp = max(0.0, min(0.9, amplitude))
         self._jitter = max(0.0, jitter)
+        self._flicker_seed = float(seed)
 
     def set_regen_interval(self, frames: int) -> None:
         """
@@ -573,15 +862,11 @@ class DynamicLight:
         """
         self._regen_interval = max(0, frames)
 
-    def advance(self, dt: float) -> None:
-        """Advance flicker time by ``dt`` seconds."""
-        if dt < 0 or not math.isfinite(dt):
-            return
-        self._time = (self._time + dt) % 3600.0
-
     def modulation(self) -> float:
         """Current flicker multiplier in [0, 1]."""
-        return flicker_value(self._freq, self._amp, self._jitter, self._time)
+        return flicker_value(
+            self._freq, self._amp, self._jitter, self._time, self._flicker_seed
+        )
 
     def _bake(self, lightmap: LightMap) -> Surface:
         lm_radius = max(2, round(self._radius * lightmap.scale))
@@ -628,6 +913,20 @@ class DynamicLight:
         alpha = int(255 * max(0.0, self.intensity) * self.modulation())
         if alpha <= 0:
             return
-        sprite = _dimmed(self.sprite(lightmap), alpha)
-        s = lightmap.scale
-        lightmap.add_sprite(sprite, x * s, y * s, blend, lightmap_coords=True)
+        ox, oy = self.wobble_offset()
+        x += ox
+        y += oy
+        if not lightmap.visible(x, y, self._radius):
+            return
+        sprite, self._scratch = _dimmed_into(
+            self.sprite(lightmap), alpha, self._scratch
+        )
+        scale = lightmap.scale
+        lightmap.add_sprite(
+            sprite,
+            x * scale,
+            y * scale,
+            blend,
+            lightmap_coords=True,
+            shadows=self.cast_shadows,
+        )

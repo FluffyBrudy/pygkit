@@ -18,6 +18,7 @@ SUBSYSTEMS = (
     "inventory",
     "parallax",
     "debug",
+    "effects",
 )
 
 CORE_NAMES = (

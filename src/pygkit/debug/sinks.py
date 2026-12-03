@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from ..utils.diagnostics import safe_str
 from .types import DebugEvent
 
 _SAFE_LOGFMT = re.compile(r"^[A-Za-z0-9_./:@+\-]+$")
@@ -19,6 +20,27 @@ _SAFE_LOGFMT = re.compile(r"^[A-Za-z0-9_./:@+\-]+$")
 def _iso_timestamp(ts: float) -> str:
     stamp = datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="milliseconds")
     return stamp.replace("+00:00", "Z")
+
+
+def _json_key(key: Any) -> str:
+    if isinstance(key, str):
+        return key
+    if key is None:
+        return "null"
+    if isinstance(key, bool):
+        return "true" if key else "false"
+    if isinstance(key, (int, float)):
+        return str(key)
+    return safe_str(key, -1)
+
+
+def _json_safe(value: Any) -> Any:
+    """Return a copy with JSON-compatible mapping keys and nested values."""
+    if isinstance(value, dict):
+        return {_json_key(key): _json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
 
 
 def _logfmt_value(value: Any) -> str:
@@ -36,7 +58,10 @@ def _logfmt_value(value: Any) -> str:
         if value and _SAFE_LOGFMT.match(value):
             return value
         return json.dumps(value, ensure_ascii=False)
-    encoded = json.dumps(value, default=str, ensure_ascii=False)
+    try:
+        encoded = json.dumps(value, default=str, ensure_ascii=False)
+    except Exception:
+        encoded = json.dumps(safe_str(value), ensure_ascii=False)
     return json.dumps(encoded, ensure_ascii=False)
 
 
@@ -47,6 +72,19 @@ def _logfmt_line(fields: dict[str, Any]) -> str:
             continue
         parts.append(f"{name}={_logfmt_value(value)}")
     return " ".join(parts)
+
+
+def _fallback_line(fields: dict[str, Any], exc: Exception, file_format: str) -> str:
+    fallback = {
+        "ts": fields.get("ts") or "",
+        "level": fields.get("level") or "error",
+        "event": "log.encode_error",
+        "msg": "log payload could not be encoded",
+        "error": type(exc).__name__,
+    }
+    if file_format == "jsonl":
+        return json.dumps(fallback, ensure_ascii=False)
+    return _logfmt_line(fallback)
 
 
 @dataclass(slots=True)
@@ -215,10 +253,17 @@ class LogSink:
         self._maybe_flush(entry.level)
 
     def _write_fields(self, fields: dict[str, Any]) -> None:
-        if self.file_format == "jsonl":
-            line = json.dumps(fields, default=str, ensure_ascii=False)
-        else:
-            line = _logfmt_line(fields)
+        try:
+            if self.file_format == "jsonl":
+                line = json.dumps(
+                    _json_safe(fields),
+                    default=str,
+                    ensure_ascii=False,
+                )
+            else:
+                line = _logfmt_line(_json_safe(fields))
+        except Exception as exc:
+            line = _fallback_line(fields, exc, self.file_format)
         self._file.write(line + "\n")
 
     def _maybe_flush(self, level: str) -> None:
