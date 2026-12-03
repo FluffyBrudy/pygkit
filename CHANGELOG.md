@@ -2,7 +2,7 @@
 
 All notable changes to pygkit are documented here.
 
-## Unreleased
+## 2.3.0 (2026-12-04)
 
 ### Breaking changes
 
