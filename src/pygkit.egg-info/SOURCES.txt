@@ -24,6 +24,8 @@ src/pygkit/debug/core.py
 src/pygkit/debug/overlay.py
 src/pygkit/debug/sinks.py
 src/pygkit/debug/types.py
+src/pygkit/effects/__init__.py
+src/pygkit/effects/outline.py
 src/pygkit/inventory/__init__.py
 src/pygkit/inventory/assets.py
 src/pygkit/inventory/core.py
@@ -31,8 +33,10 @@ src/pygkit/inventory/data.py
 src/pygkit/inventory/ui.py
 src/pygkit/lighting/__init__.py
 src/pygkit/lighting/blend.py
+src/pygkit/lighting/group.py
 src/pygkit/lighting/lightmap.py
 src/pygkit/lighting/lights.py
+src/pygkit/lighting/occlusion.py
 src/pygkit/lighting/sprites.py
 src/pygkit/parallax/__init__.py
 src/pygkit/parallax/background.py
@@ -71,6 +75,7 @@ tests/test_container.py
 tests/test_cooldown.py
 tests/test_debug.py
 tests/test_dialog.py
+tests/test_effects.py
 tests/test_interpolation.py
 tests/test_inventory.py
 tests/test_layout.py
