@@ -63,7 +63,11 @@ def build_run_sheet() -> pygame.Surface:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frames", type=int, default=0, help="quit after N frames (headless smoke test)")
+    parser.add_argument("--save", type=str, default="", help="save final frame PNG to PATH")
     args = parser.parse_args()
+
+    if args.frames or args.save:
+        os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
     pygame.init()
     screen = pygame.display.set_mode((W, H))
@@ -81,10 +85,12 @@ def main() -> None:
     player.play("run", AnimationSheet(run_surface, rows=1, cols=6), fps=14)
     player.play("idle")
 
+    if args.save:
+        player.play("run")
     frame_count = 0
     running = True
     while running:
-        dt = clock.tick(60) / 1000.0
+        dt = 1 / 60 if args.frames else clock.tick(60) / 1000.0
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -124,6 +130,9 @@ def main() -> None:
 
         frame_count += 1
         if args.frames and frame_count >= args.frames:
+            if args.save:
+                os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+                pygame.image.save(screen, args.save)
             running = False
 
     pygame.quit()

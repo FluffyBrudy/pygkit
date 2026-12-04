@@ -4,6 +4,8 @@ Needs: pygkit[parallax]
 1/2/3 anchor top/center/bottom - F cycle factor set - Q quit.
 """
 
+import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -51,6 +53,14 @@ def build(anchor, preset):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--frames", type=int, default=0, help="run N frames then quit")
+    parser.add_argument("--save", type=str, default="", help="save final frame PNG to PATH")
+    args = parser.parse_args()
+
+    if args.frames or args.save:
+        os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+
     pygame.init()
     screen = pygame.display.set_mode((W, H))
     pygame.display.set_caption("parallax - factor lab")
@@ -60,9 +70,10 @@ def main():
     anchor, preset = "bottom", 0
     name, bg = build(anchor, preset)
     cam_x, cam_y, t = 0.0, 0.0, 0.0
+    frame_count = 0
     running = True
     while running:
-        dt = min(clock.tick(60) / 1000.0, 0.05)
+        dt = 1 / 60 if args.frames else min(clock.tick(60) / 1000.0, 0.05)
         t += dt
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -86,6 +97,12 @@ def main():
         bg.render(screen, cam_x, cam_y)
         screen.blit(small.render(f"{name} - anchor {anchor} (1/2/3, F cycle)", True, (220, 220, 235)), (10, 10))
         pygame.display.flip()
+        frame_count += 1
+        if args.frames and frame_count >= args.frames:
+            if args.save:
+                os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+                pygame.image.save(screen, args.save)
+            running = False
     pygame.quit()
 
 

@@ -5,6 +5,8 @@ Cycles through all transition types. Press SPACE to trigger the next transition.
 Needs: pygkit[transitions]
 """
 
+import argparse
+import os
 import pygame
 
 from pygkit.transitions import (
@@ -21,6 +23,14 @@ from pygkit.transitions import (
 )
 
 W, H = 640, 480
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--frames", type=int, default=0, help="run N frames then quit")
+parser.add_argument("--save", type=str, default="", help="save final frame PNG to PATH")
+args = parser.parse_args()
+
+if args.frames or args.save:
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 pygame.init()
 pygame.display.set_mode((W, H))
@@ -62,10 +72,13 @@ transitions_list = [
     ("Shake + Crossfade", TransitionRunner(Shake(intensity=12), Crossfade())),
 ]
 
-trans_idx = 0
+trans_idx = 3 if args.save else 0
 runner = transitions_list[trans_idx][1]
 transition_name = transitions_list[trans_idx][0]
-triggered = False
+triggered = bool(args.save)
+if triggered:
+    runner.start_out(0.6)
+frame_count = 0
 
 while running:
     for event in pygame.event.get():
@@ -124,6 +137,13 @@ while running:
     )
 
     pygame.display.flip()
-    clock.tick(60)
+    if not args.frames:
+        clock.tick(60)
+    frame_count += 1
+    if args.frames and frame_count >= args.frames:
+        if args.save:
+            os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+            pygame.image.save(screen, args.save)
+        running = False
 
 pygame.quit()

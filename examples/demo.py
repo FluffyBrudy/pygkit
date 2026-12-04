@@ -4,11 +4,22 @@ pygkit Showcase — clean all-in-one demo combining audio, UI, transitions, and 
 Needs: pygkit[all]
 """
 
+import argparse
 import math
+import os
 import random
 from pathlib import Path
 
 import pygame
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--frames", type=int, default=0, help="run N frames then quit")
+parser.add_argument("--save", type=str, default="", help="save final frame PNG to PATH")
+args = parser.parse_args()
+
+if args.frames or args.save:
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 from pygkit.audio import SoundManager
 from pygkit.transitions import (
@@ -41,6 +52,8 @@ if ASSETS.exists():
     sm.add_sound(ASSETS / "Shoot.wav", "shoot", "sfx")
     sm.add_sound(ASSETS / "Powerup.wav", "powerup", "sfx")
     sm.add_sound(ASSETS / "Nextlevel.wav", "next_level", "main")
+
+frame_count = 0
 
 
 hp_bar = ProgressBarUI(width=300, height=18, style={"fg": (200, 60, 60), "bg": (50, 15, 15)})
@@ -89,8 +102,13 @@ def add_particles(x, y, count=12):
         )
 
 
+if args.save:
+    dash_timer.reset()
+    add_particles(player_x, player_y)
+
+
 while running:
-    dt = clock.tick(60) / 1000.0
+    dt = 1 / 60 if args.frames else clock.tick(60) / 1000.0
     keys = pygame.key.get_pressed()
 
     for event in pygame.event.get():
@@ -215,5 +233,11 @@ while running:
     screen.blit(instr_surf, (20, H - 22))
 
     pygame.display.flip()
+    frame_count += 1
+    if args.frames and frame_count >= args.frames:
+        if args.save:
+            os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+            pygame.image.save(screen, args.save)
+        running = False
 
 pygame.quit()

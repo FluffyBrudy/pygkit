@@ -1,4 +1,3 @@
-```
 # Python
 __pycache__/
 *.pyc
@@ -27,6 +26,8 @@ parts/
 sdist/
 var/
 wheels/
+!webdocs/public/wheels/
+!webdocs/public/wheels/*.whl
 *.egg-info/
 .installed.cfg
 *.egg
@@ -50,4 +51,8 @@ htmlcov/
 
 # Local repro / scratch probes
 temp/
-```
+
+# Web docs
+node_modules/
+webdocs/dist/
+webdocs/.prerender/

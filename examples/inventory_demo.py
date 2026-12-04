@@ -21,6 +21,8 @@ Controls:
 import sys
 from pathlib import Path
 
+import argparse
+import os
 import pygame
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -185,6 +187,13 @@ def create_sample_items() -> dict[str, ItemData]:
 
 def main():
     """Run the inventory demo."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--frames", type=int, default=0, help="run N frames then quit")
+    parser.add_argument("--save", type=str, default="", help="save final frame PNG to PATH")
+    args = parser.parse_args()
+
+    if args.frames or args.save:
+        os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
     pygame.init()
 
@@ -253,9 +262,10 @@ def main():
 
     running = True
     show_help = True
+    frame_count = 0
 
     while running:
-        dt = clock.tick(60) / 1000.0
+        dt = 1 / 60 if args.frames else clock.tick(60) / 1000.0
 
         events = pygame.event.get()
         for event in events:
@@ -321,6 +331,12 @@ def main():
         inv_manager.render(screen)
 
         pygame.display.flip()
+        frame_count += 1
+        if args.frames and frame_count >= args.frames:
+            if args.save:
+                os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+                pygame.image.save(screen, args.save)
+            running = False
 
     pygame.quit()
 

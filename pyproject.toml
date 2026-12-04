@@ -56,5 +56,5 @@ include-package-data = false
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["pygkit*"]
-exclude = ["tests*"]
+exclude = ["webdocs*", "tests*"]
 namespaces = false

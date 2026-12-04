@@ -195,10 +195,11 @@ def draw_flame(target: Surface, x: float, y: float, t: float, wind: tuple[float,
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frames", type=int, default=0, help="run N frames then quit (smoke test)")
+    parser.add_argument("--save", type=str, default="", help="save final frame PNG to PATH")
     args = parser.parse_args()
 
     # headless smoke test: run without a video device
-    if args.frames:
+    if args.frames or args.save:
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
     pygame.init()
@@ -257,7 +258,7 @@ def main() -> None:
     frame = 0
     running = True
     while running:
-        dt = clock.tick(60) / 1000.0
+        dt = 1 / 60 if args.frames else clock.tick(60) / 1000.0
         t += dt
 
         for event in pygame.event.get():
@@ -371,6 +372,9 @@ def main() -> None:
 
         frame += 1
         if args.frames and frame >= args.frames:
+            if args.save:
+                os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+                pygame.image.save(screen, args.save)
             running = False
 
     pygame.quit()

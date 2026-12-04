@@ -1,0 +1,97 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-obsidian: #0b0f14;
+  --bg-surface: #121821;
+  --bg-elevated: #18202c;
+  --bg-control: #1f2937;
+  --border: #243040;
+  --border-strong: #334358;
+  --ink: #e6edf6;
+  --muted: #94a3b8;
+  --amber: #f5a623;
+  --cyan: #38bdf8;
+  --emerald: #34d399;
+  --coral: #fb7185;
+  --violet: #a78bfa;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 5.5rem;
+  }
+
+  body {
+    background: var(--bg-obsidian);
+    color: var(--ink);
+    font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+    font-size: 15px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background: rgba(56, 189, 248, 0.28);
+    color: #ffffff;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cyan);
+    outline-offset: 2px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    scroll-margin-top: 5.5rem;
+  }
+}
+
+@layer components {
+  .doc-card {
+    @apply rounded-lg border border-border bg-surface;
+  }
+
+  .doc-card-hover {
+    @apply rounded-lg border border-border bg-surface transition-colors hover:border-border-strong hover:bg-elevated;
+  }
+
+  .inline-code {
+    @apply rounded border border-border bg-elevated px-1.5 py-0.5 font-mono text-[13px] text-cyan;
+  }
+
+  .doc-h2 {
+    @apply mt-12 mb-4 border-b border-border pb-2 text-xl font-semibold tracking-tight text-ink;
+  }
+
+  .doc-h3 {
+    @apply mt-7 mb-3 text-base font-semibold text-ink;
+  }
+
+  .doc-p {
+    @apply my-3 text-[15px] leading-7 text-ink/90;
+  }
+
+  .doc-table-wrap {
+    @apply my-5 overflow-x-auto rounded-lg border border-border bg-surface;
+  }
+
+  .doc-table {
+    @apply w-full border-collapse text-left text-[13.5px];
+  }
+
+  .doc-table th {
+    @apply border-b border-border bg-elevated px-3.5 py-2.5 text-xs font-semibold uppercase tracking-wider text-muted;
+  }
+
+  .doc-table td {
+    @apply border-b border-border/70 px-3.5 py-2.5 align-top text-ink/90;
+  }
+
+  .doc-table tr:last-child td {
+    @apply border-b-0;
+  }
+}

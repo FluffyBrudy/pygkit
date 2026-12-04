@@ -6,12 +6,22 @@ Keys: 1-3 cooldowns, D toggle disabled, SPACE toggle HP, R reset.
 Needs: pygkit[ui]
 """
 
+import argparse
+import os
 from typing import cast
 
 import pygame
 
 from pygkit.ui import AnchorLayout, CooldownOverlay, HBox, ProgressBarUI
 from pygkit.utils import Timer
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--frames", type=int, default=0, help="run N frames then quit")
+parser.add_argument("--save", type=str, default="", help="save final frame PNG to PATH")
+args = parser.parse_args()
+
+if args.frames or args.save:
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 
 pygame.init()
 pygame.display.set_mode((640, 400))
@@ -21,6 +31,7 @@ small = pygame.font.Font(None, 16)
 
 clock = pygame.time.Clock()
 running = True
+frame_count = 0
 
 
 hp_bar = ProgressBarUI(width=300, height=20, style={"fg": (220, 60, 60), "bg": (60, 20, 20)})
@@ -45,6 +56,9 @@ skills.add(shield_cd)
 skills.add(ult_cd)
 hud = AnchorLayout(pygame.Rect(0, 0, 640, 400))
 hud.add(skills, anchor="bottomleft", offset=(20, -80))
+if args.save:
+    dash_timer.reset()
+    shield_timer.reset()
 
 while running:
     for event in pygame.event.get():
@@ -72,7 +86,7 @@ while running:
     mana = mana_bar.get_progress()
     mana_bar.set_progress(max(0, mana - 0.001))
 
-    dt = clock.tick(60) / 1000.0
+    dt = 1 / 60 if args.frames else clock.tick(60) / 1000.0
     hp_bar.update(dt)
     mana_bar.update(dt)
     # Timers are owned here; the container's overlays only read them.
@@ -100,5 +114,11 @@ while running:
         y += 20
 
     pygame.display.flip()
+    frame_count += 1
+    if args.frames and frame_count >= args.frames:
+        if args.save:
+            os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+            pygame.image.save(screen, args.save)
+        running = False
 
 pygame.quit()

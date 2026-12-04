@@ -8,11 +8,6 @@ src/pygkit.egg-info/SOURCES.txt
 src/pygkit.egg-info/dependency_links.txt
 src/pygkit.egg-info/requires.txt
 src/pygkit.egg-info/top_level.txt
-src/pygkit.egg-info/pygkit.egg-info/dependency_links.txt
-src/pygkit.egg-info/pygkit.egg-info/pkg-info
-src/pygkit.egg-info/pygkit.egg-info/requires.txt
-src/pygkit.egg-info/pygkit.egg-info/sources.txt
-src/pygkit.egg-info/pygkit.egg-info/top_level.txt
 src/pygkit/animation/__init__.py
 src/pygkit/animation/player.py
 src/pygkit/animation/sheet.py

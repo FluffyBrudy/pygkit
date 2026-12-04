@@ -5,7 +5,9 @@ Needs: pygkit[parallax]
 A/D or arrows move - Space auto-run - Q quit.
 """
 
+import argparse
 import math
+import os
 import random
 from pathlib import Path
 
@@ -51,6 +53,14 @@ def make_sky():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--frames", type=int, default=0, help="run N frames then quit")
+    parser.add_argument("--save", type=str, default="", help="save final frame PNG to PATH")
+    args = parser.parse_args()
+
+    if args.frames or args.save:
+        os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+
     pygame.init()
     screen = pygame.display.set_mode((W, H))
     pygame.display.set_caption("parallax - grotto runner")
@@ -84,9 +94,10 @@ def main():
     cam.follow(hero)
     sky = make_sky()
     auto, t = True, 0.0
+    frame_count = 0
     running = True
     while running:
-        dt = min(clock.tick(60) / 1000.0, 0.05)
+        dt = 1 / 60 if args.frames else min(clock.tick(60) / 1000.0, 0.05)
         t += dt
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
@@ -119,6 +130,12 @@ def main():
         pygame.draw.rect(screen, (72, 209, 178), (hx - 9, GROUND_Y - 30, 18, 30), border_radius=6)
         screen.blit(small.render("grotto runner: fixture art + follow cam", True, (220, 220, 235)), (10, 10))
         pygame.display.flip()
+        frame_count += 1
+        if args.frames and frame_count >= args.frames:
+            if args.save:
+                os.makedirs(os.path.dirname(args.save) or ".", exist_ok=True)
+                pygame.image.save(screen, args.save)
+            running = False
     pygame.quit()
 
 
